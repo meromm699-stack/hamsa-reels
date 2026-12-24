@@ -142,6 +142,42 @@ with sync_playwright() as p:
     # بعد إعادة التحميل المشروع يرجع
     pg.reload(); pg.wait_for_function("window.__studioReady===true")
     check("المشروع رجع بعد إعادة التحميل", pg.evaluate("window.__studio.project().scenes.length") == n)
+    mid = pg.evaluate("window.__studio.project().scenes[0].media")
+    check("الصورة والفيديو رجعوا بعد إعادة التحميل", pg.evaluate("Object.keys(Engine.media).length") == 2 and pg.evaluate("(id)=>!!Engine.media[id]", mid), pg.inner_text("#mediaInfo")[:50])
+    check("الصوت رجع بعد إعادة التحميل", "vo.wav" in pg.inner_text("#audioInfo"), pg.inner_text("#audioInfo")[:40])
+    check("مفيش تحذير ملفات ناقصة بعد الرجوع", not any("مش موجود" in x for x in pg.locator("#qc li").all_inner_texts()))
+    pg.evaluate("window.__studio.seekTo(1.0)"); pg.wait_for_timeout(500)
+    check("الفيديو ظاهر بعد الرجوع", pg.evaluate("document.getElementById('cv').toDataURL('image/png')") != base)
+    pg.click("[data-tab=style]"); pg.click("#clearFiles"); pg.wait_for_timeout(500)
+    check("زرار المسح بيشيل الملفات", pg.evaluate("Object.keys(Engine.media).length") == 0 and "مفيش صوت" in pg.inner_text("#audioInfo"))
+    pg.reload(); pg.wait_for_function("window.__studioReady===true")
+    check("بعد المسح ما بترجعش بعد إعادة التحميل", pg.evaluate("Object.keys(Engine.media).length") == 0)
+    # فتح الاستوديو من رابط فيه السكربت (زي اللي هيطلّعه n8n)
+    import json as _j, base64 as _b
+    def link(obj): return URL + "#p=" + _b.urlsafe_b64encode(_j.dumps(obj, ensure_ascii=False).encode("utf-8")).decode().rstrip("=")
+    good = {"name": "ريل من وصف", "palette": "ليلي", "brand": "همسة", "scenes": [
+        {"text": "تعبانة ومش عارفة تكمّلي؟", "backdrop": "night", "top": "char:stand"},
+        {"text": "كفاية خطوة صغيرة.", "backdrop": "clouds", "top": "icon:leaf", "dur": 4},
+        {"text": "٣٠ يوم", "backdrop": "waves", "top": "counter", "counter": "٣٠"}]}
+    pg.goto(link(good)); pg.wait_for_function("window.__studioReady===true")
+    P = pg.evaluate("window.__studio.project()")
+    check("الرابط فتح ريل جاهز", len(P["scenes"]) == 3 and P["name"] == "ريل من وصف" and P["palette"] == "ليلي" and P["scenes"][0]["top"] == "char:stand" and P["scenes"][2]["counter"] == "٣٠", [x["backdrop"] for x in P["scenes"]])
+    check("الاستيراد بيمسح الرابط من العنوان", "#p=" not in pg.evaluate("location.href"))
+    check("السكربت اتملا في تبويب ١", "كفاية خطوة صغيرة" in pg.input_value("#script"))
+    check("النسخة القديمة اتحفظت قبل الاستبدال", pg.evaluate("JSON.parse(localStorage.getItem('hr_studio_versions_v1')||'[]').length") >= 1)
+    evil = {"name": "<img src=x onerror=alert(1)>", "palette": "مش موجودة", "scenes": [
+        {"text": "<script>alert(1)</script> نص", "backdrop": "../../x", "top": "icon:../../x", "dur": 99999, "anim": "evil"},
+        {"text": "", "top": "char:stand"}, {"text": "مشهد تاني", "top": "counter", "counter": "abc"}, "ليس-كائن", None]}
+    pg.goto(link(evil)); pg.wait_for_function("window.__studioReady===true")
+    P = pg.evaluate("window.__studio.project()")
+    sc0 = P["scenes"][0]
+    check("المدخلات الغريبة اتنقّت", len(P["scenes"]) == 2 and sc0["backdrop"] in ("night", "clouds", "lanterns", "waves", "garden") and sc0["top"] == "" and 1 <= sc0["dur"] <= 30 and sc0["anim"] != "evil" and P["palette"] == "هادئ" and P["scenes"][1]["top"] == "", sc0)
+    check("مفيش كود اتنفّذ", pg.evaluate("document.querySelectorAll('img[src=x]').length") == 0)
+    before = pg.evaluate("JSON.stringify(window.__studio.project())")
+    pg.goto(URL + "#p=!!!مش-base64"); pg.wait_for_function("window.__studioReady===true")
+    check("رابط بايظ مش بيبوّظ المشروع", pg.evaluate("JSON.stringify(window.__studio.project())") == before)
+    pg.goto(link({"scenes": []})); pg.wait_for_function("window.__studioReady===true")
+    check("رابط من غير مشاهد مش بيمسح حاجة", pg.evaluate("JSON.stringify(window.__studio.project())") == before)
     check("مفيش أخطاء جافاسكربت", not errs, errs[:2])
     br.close()
 
@@ -160,7 +196,7 @@ dur = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show
 if dur:
     vals = [x.split(',')[0] for x in dur]
     last = max(float(x) for x in vals if x.replace('.', '', 1).isdigit())
-    check("طول الفيديو قريب من المتوقع", abs(last - (T2 + 0.4)) < 1.5, f"{last:.1f} ث مقابل {T2+0.4:.1f}")
+    check("طول الفيديو قريب من المتوقع", abs(last - (T2 + 0.4)) < 0.9, f"{last:.1f} ث مقابل {T2+0.4:.1f}")
 
 print("\nالمخرجات في:", OUT)
 sys.exit(1 if fails else 0)

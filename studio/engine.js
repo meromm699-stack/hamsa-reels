@@ -35,6 +35,30 @@
   }
   function newProject() { return { v: 1, name: 'ريل جديد', palette: 'هادئ', brand: '', scenes: [] }; }
 
+  /* استيراد مشروع من رابط أو JSON: أي حاجة جاية من بره بتتنقّى هنا (قوائم مسموحة وحدود)، ومفيش ولا حاجة بتتنفّذ. */
+  function importProject(raw) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.scenes) || !raw.scenes.length) return null;
+    var A = root.Art || { BACKDROPS: {}, ICONS: {}, POSES: {} }, p = newProject();
+    function str(x, max) { return typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : ''; }
+    p.name = str(raw.name, 60) || 'ريل جديد';
+    p.palette = PALETTES[raw.palette] ? raw.palette : 'هادئ';
+    p.brand = str(raw.brand, 40);
+    raw.scenes.slice(0, 40).forEach(function (r, i) {
+      if (!r || typeof r !== 'object') return;
+      var text = str(r.text, 300); if (!text) return;
+      var sc = newScene(text, i);
+      var d = parseFloat(r.dur); if (d >= 1 && d <= 30) sc.dur = Math.round(d * 10) / 10;
+      if (ANIMS[r.anim]) sc.anim = r.anim;
+      if (DECOS[r.deco]) sc.deco = r.deco;
+      if (typeof r.backdrop === 'string' && (r.backdrop === 'none' || A.BACKDROPS[r.backdrop])) sc.backdrop = r.backdrop;
+      var m = typeof r.top === 'string' && r.top.match(/^(icon|char):([a-z]+)$/);
+      if (m && ((m[1] === 'icon' && A.ICONS[m[2]]) || (m[1] === 'char' && A.POSES[m[2]]))) sc.top = r.top;
+      else if (r.top === 'counter' && A.parseNum && A.parseNum(r.counter) !== null) { sc.top = 'counter'; sc.counter = str(String(r.counter), 9); }
+      p.scenes.push(sc);
+    });
+    return p.scenes.length ? p : null;
+  }
+
   /* تقسيم السكربت لمشاهد: بالأسطر الأول، وبعدين بالجمل، والجملة الطويلة بالفواصل أو بعدد الكلمات. قاعدة ثابتة مش ذكاء اصطناعي. */
   function splitScript(text) {
     var out = [];
@@ -207,7 +231,7 @@
       var n = i + 1;
       if (!s.text || !s.text.trim()) out.push({ level: 'error', msg: 'المشهد ' + n + ' فاضي.' });
       if (!(s.dur >= 1 && s.dur <= 30)) out.push({ level: 'error', msg: 'مدة المشهد ' + n + ' لازم تبقى بين ١ و٣٠ ثانية.' });
-      if (s.media && !E.media[s.media]) out.push({ level: 'warn', msg: 'المشهد ' + n + ' صورته/فيديوه مش موجود دلوقتي (الملفات مبتتحفظش مع المشروع). ارفعيها تاني من «الشكل والصوت».' });
+      if (s.media && !E.media[s.media]) out.push({ level: 'warn', msg: 'المشهد ' + n + ' صورته/فيديوه مش موجود دلوقتي (يمكن اتمسح من المتصفح). ارفعيه تاني من «الشكل والصوت».' });
       if (s.top === 'counter' && root.Art && root.Art.parseNum(s.counter) === null) out.push({ level: 'warn', msg: 'المشهد ' + n + ' عدّاده من غير رقم صحيح، فمش هيظهر.' });
       if (!ANIMS[s.anim]) out.push({ level: 'error', msg: 'المشهد ' + n + ' حركته مش معروفة.' });
       if (wordCount(s.text) > 22) out.push({ level: 'warn', msg: 'المشهد ' + n + ' فيه كلام كتير، الأفضل تقسميه.' });
@@ -223,5 +247,5 @@
 
   var E = {};
   root.Engine = E; E.media = {};
-  Object.assign(E, { W: W, H: H, PALETTES: PALETTES, ANIMS: ANIMS, DECOS: DECOS, FONT: FONT, draw: draw, total: total, sceneAt: sceneAt, splitScript: splitScript, newScene: newScene, newProject: newProject, autoDur: autoDur, wordCount: wordCount, qc: qc, clearCache: clearCache, uid: uid });
+  Object.assign(E, { W: W, H: H, PALETTES: PALETTES, ANIMS: ANIMS, DECOS: DECOS, FONT: FONT, draw: draw, total: total, sceneAt: sceneAt, splitScript: splitScript, importProject: importProject, newScene: newScene, newProject: newProject, autoDur: autoDur, wordCount: wordCount, qc: qc, clearCache: clearCache, uid: uid });
 })(typeof window !== 'undefined' ? window : globalThis);

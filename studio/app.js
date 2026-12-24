@@ -6,6 +6,60 @@
   var proj, hist = [], hi = -1, audio = null, t = 0, playing = false, t0 = 0, tBase = 0, recording = false, selId = null, deb = null;
 
   var mediaErr = [];
+  /* ---------- تخزين الملفات (صور/فيديو/صوت) في المتصفح عشان ترجع بعد إعادة التحميل ---------- */
+  var dbp = null;
+  function dbOpen() {
+    if (dbp) return dbp;
+    dbp = new Promise(function (res) {
+      try {
+        var r = indexedDB.open('hr_studio_files', 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('files', { keyPath: 'id' }); };
+        r.onsuccess = function () { res(r.result); }; r.onerror = function () { res(null); }; r.onblocked = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+    return dbp;
+  }
+  function dbTx(mode, fn) {
+    return dbOpen().then(function (db) {
+      if (!db) return { ok: false };
+      return new Promise(function (res) {
+        try { var tx = db.transaction('files', mode), out = fn(tx.objectStore('files')); tx.oncomplete = function () { res({ ok: true, v: out && out.result }); }; tx.onerror = tx.onabort = function () { res({ ok: false }); }; }
+        catch (e) { res({ ok: false }); }
+      });
+    });
+  }
+  function savedFileFailed(name) { $('mediaInfo').textContent += ' ⚠ مقدرتش أحفظ «' + name + '» في المتصفح (المساحة أو إعدادات الخصوصية)، فهتحتاجي ترفعيه تاني بعد إغلاق الصفحة.'; }
+  function makeMedia(blob, name, id, done) {
+    var isV = /^video\//.test(blob.type), isI = /^image\//.test(blob.type), url = URL.createObjectURL(blob), el;
+    if (!isV && !isI) { URL.revokeObjectURL(url); done(false); return; }
+    el = isV ? document.createElement('video') : new Image();
+    if (isV) { el.addEventListener('seeked', function () { if (!playing && !recording) drawNow(); }); el.muted = true; el.loop = true; el.playsInline = true; el.preload = 'auto'; el.addEventListener('loadeddata', ok, { once: true }); }
+    else { el.addEventListener('load', ok, { once: true }); }
+    el.addEventListener('error', function () { URL.revokeObjectURL(url); done(false); }, { once: true });
+    function ok() { E.media[id] = { el: el, type: isV ? 'video' : 'image', name: name, url: url }; done(true); }
+    el.src = url;
+  }
+  function useAudio(blob, name, afterOk) {
+    if (audio) { try { audio.el.pause(); URL.revokeObjectURL(audio.url); } catch (e) { } audio = null; }
+    var url = URL.createObjectURL(blob), el = new Audio(); el.preload = 'auto'; el.src = url;
+    $('audioInfo').textContent = 'بحمّل الصوت...';
+    el.addEventListener('loadedmetadata', function () {
+      if (!isFinite(el.duration)) { $('audioInfo').textContent = 'مش قادرة أقرا مدة الصوت. جرّبي ملف تاني.'; return; }
+      audio = { el: el, url: url, dur: el.duration, name: name };
+      $('audioInfo').textContent = name + ' · ' + el.duration.toFixed(1) + ' ثانية. (محفوظ في المتصفح ويرجع لوحده.)';
+      renderTimeline(); renderQC(); if (afterOk) afterOk();
+    });
+    el.addEventListener('error', function () { $('audioInfo').textContent = 'الملف ده مش مدعوم في المتصفح.'; });
+  }
+  function restoreFiles() {
+    return dbTx('readonly', function (st) { return st.getAll(); }).then(function (r) {
+      var recs = (r.ok && r.v) || []; if (!recs.length) return;
+      return Promise.all(recs.map(function (rec) {
+        if (rec.kind === 'audio') return new Promise(function (res) { useAudio(rec.blob, rec.name, res); setTimeout(res, 4000); });
+        return new Promise(function (res) { makeMedia(rec.blob, rec.name, rec.id, res); });
+      })).then(function () { var n = Object.keys(E.media).length; if (n) $('mediaInfo').textContent = n + ' ملف راجع من المتصفح.'; });
+    });
+  }
   function fmt(s) { s = Math.max(0, s); var m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' : '') + r; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -178,31 +232,34 @@
       commit(); renderAll();
     });
     $('media').addEventListener('change', function () {
-      var files = Array.prototype.slice.call(this.files || []), box = this; var info = $('mediaInfo'); var pending = files.length;
+      var files = Array.prototype.slice.call(this.files || []), box = this, info = $('mediaInfo'), pending = files.length, bad = [], notSaved = [];
       if (!pending) return; info.textContent = 'بحمّل الملفات...';
       files.forEach(function (f) {
-        var isV = /^video\//.test(f.type), isI = /^image\//.test(f.type), url = URL.createObjectURL(f), id = 'm' + E.uid();
-        function done(ok) { pending--; if (ok) { E.media[id] = { el: el, type: isV ? 'video' : 'image', name: f.name, url: url }; } else { URL.revokeObjectURL(url); mediaErr.push(f.name); }
-          if (!pending) { info.textContent = Object.keys(E.media).length + ' ملف جاهز.' + (mediaErr.length ? ' ما اتحمّلش: ' + mediaErr.join('، ') + ' (النوع مش مدعوم في المتصفح).' : '') + ' (الملفات مبتتحفظش مع المشروع.)'; mediaErr = []; box.value = ''; renderScenes(); renderQC(); drawNow(); } }
-        if (!isV && !isI) { var el = null; done(false); return; }
-        var el = isV ? document.createElement('video') : new Image();
-        if (isV) { el.addEventListener('seeked', function () { if (!playing && !recording) drawNow(); }); el.muted = true; el.loop = true; el.playsInline = true; el.preload = 'auto'; el.addEventListener('loadeddata', function () { done(true); }, { once: true }); }
-        else { el.addEventListener('load', function () { done(true); }, { once: true }); }
-        el.addEventListener('error', function () { done(false); }, { once: true }); el.src = url;
+        var id = 'm' + E.uid();
+        makeMedia(f, f.name, id, function (ok) {
+          if (!ok) { bad.push(f.name); fin(); return; }
+          dbTx('readwrite', function (st) { return st.put({ id: id, kind: 'media', name: f.name, blob: f }); }).then(function (r) { if (!r.ok) notSaved.push(f.name); fin(); });
+        });
       });
+      function fin() {
+        if (--pending) return;
+        info.textContent = Object.keys(E.media).length + ' ملف جاهز.' + (bad.length ? ' ما اتحمّلش: ' + bad.join('، ') + ' (النوع مش مدعوم في المتصفح).' : '');
+        notSaved.forEach(savedFileFailed); box.value = ''; renderScenes(); renderQC(); drawNow();
+      }
     });
+    $('clearFiles').onclick = function () {
+      if (!confirm('تمسحي كل الصور والفيديوهات والصوت المحفوظة في المتصفح؟')) return;
+      dbTx('readwrite', function (st) { return st.clear(); }).then(function () {
+        Object.keys(E.media).forEach(function (k) { try { URL.revokeObjectURL(E.media[k].url); } catch (e) { } delete E.media[k]; });
+        if (audio) { try { audio.el.pause(); URL.revokeObjectURL(audio.url); } catch (e) { } audio = null; }
+        $('mediaInfo').textContent = 'مفيش ملفات.'; $('audioInfo').textContent = 'مفيش صوت.'; renderScenes(); renderTimeline(); renderQC(); drawNow();
+      });
+    };
     $('audio').addEventListener('change', function () {
       var f = this.files[0]; if (!f) return;
-      if (audio) { try { audio.el.pause(); URL.revokeObjectURL(audio.url); } catch (e) { } audio = null; }
-      var url = URL.createObjectURL(f), el = new Audio(); el.preload = 'auto'; el.src = url;
-      $('audioInfo').textContent = 'بحمّل الصوت...';
-      el.addEventListener('loadedmetadata', function () {
-        if (!isFinite(el.duration)) { $('audioInfo').textContent = 'مش قادرة أقرا مدة الصوت. جرّبي ملف تاني.'; return; }
-        audio = { el: el, url: url, dur: el.duration, name: f.name };
-        $('audioInfo').textContent = f.name + ' · ' + el.duration.toFixed(1) + ' ثانية. (الصوت مبيتحفظش مع المشروع، ارفعيه تاني لو قفلتي الصفحة.)';
-        renderTimeline(); renderQC();
+      useAudio(f, f.name, function () {
+        dbTx('readwrite', function (st) { return st.put({ id: 'audio', kind: 'audio', name: f.name, blob: f }); }).then(function (r) { if (!r.ok) $('audioInfo').textContent += ' ⚠ مقدرتش أحفظه في المتصفح، فهترفعيه تاني بعد إغلاق الصفحة.'; });
       });
-      el.addEventListener('error', function () { $('audioInfo').textContent = 'الملف ده مش مدعوم في المتصفح.'; });
     });
     $('fit').onclick = function () {
       if (!audio) { alert('ارفعي الصوت الأول.'); return; }
@@ -262,19 +319,35 @@
     if (el) { el.currentTime = 0; el.play().catch(function () { $('recStatus').textContent = 'المتصفح منع تشغيل الصوت أثناء التسجيل.'; }); }
     (function tick() {
       var s = (performance.now() - start) / 1000; t = Math.min(s, T);
-      E.draw(ctx, proj, s <= T ? s : T + 0.0001); $('tm').textContent = fmt(Math.min(s, T)) + ' / ' + fmt(T); $('scrub').value = Math.round(1000 * Math.min(1, s / T)); markSel();
+      E.draw(ctx, proj, s); $('tm').textContent = fmt(Math.min(s, T)) + ' / ' + fmt(T); $('scrub').value = Math.round(1000 * Math.min(1, s / T)); markSel();
       $('recStatus').textContent = 'بسجّل... ' + Math.min(100, Math.round(s / endAt * 100)) + '٪';
       if (s < endAt) requestAnimationFrame(tick); else { try { mr.stop(); } catch (e) { } }
     })();
   }
 
   /* ---------- بداية ---------- */
+  function b64urlDecode(str) {
+    str = str.replace(/-/g, '+').replace(/_/g, '/'); while (str.length % 4) str += '=';
+    var bin = atob(str), bytes = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  function importFromHash() {
+    var m = location.hash.match(/^#p=([A-Za-z0-9_\-]+)$/); if (!m) return false;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { }
+    if (m[1].length > 60000) { alert('الرابط ده طويل أوي ومش هقدر أفتحه.'); return false; }
+    var np; try { np = E.importProject(JSON.parse(b64urlDecode(m[1]))); } catch (e) { np = null; }
+    if (!np) { alert('الرابط ده مش مظبوط أو ناقص، فمش هقدر أفتح منه ريل.'); return false; }
+    if (proj.scenes.length && !confirm('الرابط ده فيه ريل جاهز (' + np.scenes.length + ' مشاهد). أستبدل بيه المشروع اللي قدامك؟ هحفظ الحالي في «نسخ محفوظة» الأول.')) return false;
+    if (proj.scenes.length) saveVersion();
+    proj = np; t = 0; commit(); return true;
+  }
   function init() {
     var sel = $('palette'); Object.keys(E.PALETTES).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = k; sel.appendChild(o); });
-    proj = load(); snap(); bind(); renderAll();
+    proj = load(); snap(); bind(); importFromHash(); renderAll();
     $('script').value = proj.scenes.map(function (s) { return s.text; }).join('\n');
     var ready = document.fonts && document.fonts.load ? Promise.all([document.fonts.load('700 80px Tajawal'), document.fonts.load('500 40px Tajawal')]) : Promise.resolve();
-    ready.then(function () { E.clearCache(); drawNow(); renderQC(); window.__studioReady = true; }).catch(function () { window.__studioReady = true; });
+    ready.then(function () { return restoreFiles(); }).then(function () { E.clearCache(); renderScenes(); drawNow(); renderQC(); window.__studioReady = true; }).catch(function () { window.__studioReady = true; });
+    window.addEventListener('hashchange', function () { if (importFromHash()) { renderAll(); $('script').value = proj.scenes.map(function (x) { return x.text; }).join('\n'); } });
     window.__studio = { project: function () { return proj; }, total: total, seekTo: function (x) { stop(); seek(x); }, refresh: function () { renderScenes(); renderQC(); drawNow(); } };
   }
   init();
