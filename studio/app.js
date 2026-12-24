@@ -5,6 +5,7 @@
   var cv = $('cv'), ctx = cv.getContext('2d');
   var proj, hist = [], hi = -1, audio = null, t = 0, playing = false, t0 = 0, tBase = 0, recording = false, selId = null, deb = null;
 
+  var mediaErr = [];
   function fmt(s) { s = Math.max(0, s); var m = Math.floor(s / 60), r = Math.floor(s % 60); return m + ':' + (r < 10 ? '0' : '') + r; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -71,6 +72,19 @@
     document.querySelectorAll('.blk').forEach(function (b) { b.classList.toggle('on', b.dataset.id === id); });
   }
   function opts(map, cur) { return Object.keys(map).map(function (k) { return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + esc(map[k]) + '</option>'; }).join(''); }
+  function topOpts(cur) {
+    var h = '<option value="">بدون</option><optgroup label="أيقونة">';
+    Object.keys(window.Art.ICONS).forEach(function (k) { h += '<option value="icon:' + k + '"' + (cur === 'icon:' + k ? ' selected' : '') + '>' + esc(window.Art.ICONS[k]) + '</option>'; });
+    h += '</optgroup><optgroup label="شخصية">';
+    Object.keys(window.Art.POSES).forEach(function (k) { h += '<option value="char:' + k + '"' + (cur === 'char:' + k ? ' selected' : '') + '>' + esc(window.Art.POSES[k]) + '</option>'; });
+    return h + '</optgroup><option value="counter"' + (cur === 'counter' ? ' selected' : '') + '>عدّاد أرقام</option>';
+  }
+  function mediaOpts(cur) {
+    var h = '<option value="">بدون</option>';
+    Object.keys(E.media).forEach(function (id) { h += '<option value="' + id + '"' + (cur === id ? ' selected' : '') + '>' + esc((E.media[id].type === 'video' ? '🎞 ' : '🖼 ') + E.media[id].name) + '</option>'; });
+    if (cur && !E.media[cur]) h += '<option value="' + esc(cur) + '" selected>(ملف مش موجود، ارفعيه تاني)</option>';
+    return h;
+  }
   function renderScenes() {
     var box = $('scenes'); box.innerHTML = '';
     if (!proj.scenes.length) { box.innerHTML = '<p class="hint">لسه مفيش مشاهد. اكتبي السكربت في الخطوة ١ أو ضيفي مشهد.</p>'; return; }
@@ -83,6 +97,12 @@
         '<div><label>المدة (ث)</label><input type="number" step="0.1" min="1" max="30" data-f="dur" value="' + s.dur + '"></div>' +
         '<div><label>الحركة</label><select data-f="anim">' + opts(E.ANIMS, s.anim) + '</select></div>' +
         '<div><label>الزخرفة</label><select data-f="deco">' + opts(E.DECOS, s.deco) + '</select></div>' +
+        '</div><div class="row">' +
+        '<div><label>الخلفية المتحركة</label><select data-f="backdrop">' + opts(window.Art.BACKDROPS, s.backdrop || 'none') + '</select></div>' +
+        '<div><label>رسمة فوق الكلام</label><select data-f="top">' + topOpts(s.top || '') + '</select></div>' +
+        '</div><div class="row">' +
+        '<div><label>رقم العدّاد</label><input data-f="counter" inputmode="decimal" maxlength="9" value="' + esc(s.counter || '') + '" placeholder="مثال: ٣٠"></div>' +
+        '<div><label>صورة أو فيديو منك</label><select data-f="media">' + mediaOpts(s.media || '') + '</select></div>' +
         '</div><div class="row">' +
         '<label class="chk"><input type="checkbox" data-f="zoom"' + (s.zoom ? ' checked' : '') + '> تقريب بطيء</label>' +
         '<button class="sm" data-a="shuffle">غيّري الشكل</button>' +
@@ -156,6 +176,20 @@
         t = proj.scenes.slice(0, i).reduce(function (q, z) { return q + z.dur; }, 0) + 0.9;
       }
       commit(); renderAll();
+    });
+    $('media').addEventListener('change', function () {
+      var files = Array.prototype.slice.call(this.files || []), box = this; var info = $('mediaInfo'); var pending = files.length;
+      if (!pending) return; info.textContent = 'بحمّل الملفات...';
+      files.forEach(function (f) {
+        var isV = /^video\//.test(f.type), isI = /^image\//.test(f.type), url = URL.createObjectURL(f), id = 'm' + E.uid();
+        function done(ok) { pending--; if (ok) { E.media[id] = { el: el, type: isV ? 'video' : 'image', name: f.name, url: url }; } else { URL.revokeObjectURL(url); mediaErr.push(f.name); }
+          if (!pending) { info.textContent = Object.keys(E.media).length + ' ملف جاهز.' + (mediaErr.length ? ' ما اتحمّلش: ' + mediaErr.join('، ') + ' (النوع مش مدعوم في المتصفح).' : '') + ' (الملفات مبتتحفظش مع المشروع.)'; mediaErr = []; box.value = ''; renderScenes(); renderQC(); drawNow(); } }
+        if (!isV && !isI) { var el = null; done(false); return; }
+        var el = isV ? document.createElement('video') : new Image();
+        if (isV) { el.addEventListener('seeked', function () { if (!playing && !recording) drawNow(); }); el.muted = true; el.loop = true; el.playsInline = true; el.preload = 'auto'; el.addEventListener('loadeddata', function () { done(true); }, { once: true }); }
+        else { el.addEventListener('load', function () { done(true); }, { once: true }); }
+        el.addEventListener('error', function () { done(false); }, { once: true }); el.src = url;
+      });
     });
     $('audio').addEventListener('change', function () {
       var f = this.files[0]; if (!f) return;
@@ -241,7 +275,7 @@
     $('script').value = proj.scenes.map(function (s) { return s.text; }).join('\n');
     var ready = document.fonts && document.fonts.load ? Promise.all([document.fonts.load('700 80px Tajawal'), document.fonts.load('500 40px Tajawal')]) : Promise.resolve();
     ready.then(function () { E.clearCache(); drawNow(); renderQC(); window.__studioReady = true; }).catch(function () { window.__studioReady = true; });
-    window.__studio = { project: function () { return proj; }, total: total };
+    window.__studio = { project: function () { return proj; }, total: total, seekTo: function (x) { stop(); seek(x); }, refresh: function () { renderScenes(); renderQC(); drawNow(); } };
   }
   init();
 })();

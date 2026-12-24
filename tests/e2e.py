@@ -23,6 +23,12 @@ with wave.open(wav, "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
     w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / 22050) * (0.5 + 0.5 * math.sin(i / 3000)))) for i in range(22050 * 6)))
 
+from PIL import Image, ImageDraw
+PHOTO = os.path.join(OUT, "photo.png"); CLIP = os.path.join(OUT, "clip.webm")
+_im = Image.new("RGB", (1600, 1000)); _d = ImageDraw.Draw(_im)
+for _y in range(1000): _d.line([(0, _y), (1600, _y)], fill=(30 + _y // 8, 120, 200 - _y // 10))
+_im.save(PHOTO)
+subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=4", "-c:v", "libvpx", "-b:v", "600k", CLIP], check=True)
 os.chdir(ROOT)
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -63,6 +69,39 @@ with sync_playwright() as p:
     pg.select_option("#scenes .card:nth-child(2) select[data-f=anim]", "words")
     check("تغيير الحركة", pg.evaluate("window.__studio.project().scenes[1].anim") == "words")
     pg.click("#scenes .card:nth-child(3) [data-a=shuffle]")
+
+    # الرسم: خلفيات وأيقونات وشخصية وعدّاد وصور وفيديو
+    def frame(tm):
+        pg.evaluate(f"window.__studio.seekTo({tm})"); pg.wait_for_timeout(450)
+        return pg.evaluate("document.getElementById('cv').toDataURL('image/png')")
+    def setsc(i, **kw):
+        pg.evaluate("([i,kw])=>{Object.assign(window.__studio.project().scenes[i],kw);window.__studio.refresh()}", [i, kw])
+    check("المشاهد الجديدة ليها خلفية متحركة", pg.evaluate("window.__studio.project().scenes.every(s=>s.backdrop&&s.backdrop!=='none')"))
+    setsc(0, backdrop="none", top="", media="", dur=5)
+    base = frame(2.5)
+    for bd in ["night", "lanterns", "clouds", "waves", "garden"]:
+        setsc(0, backdrop=bd); check("خلفية " + bd + " بتتحرك وبتغيّر الصورة", frame(2.5) != base and frame(2.5) != frame(3.5))
+    setsc(0, backdrop="none")
+    for top in ["icon:heart", "icon:star", "icon:moon", "icon:book", "icon:bulb", "icon:check", "icon:leaf", "icon:drop", "char:stand", "char:walk", "char:sit", "char:raise", "char:heart"]:
+        setsc(0, top=top); check("رسمة " + top + " بتظهر", frame(2.5) != base)
+    setsc(0, top="counter", counter="٣٠"); c1 = frame(0.6); c2 = frame(3.0)
+    check("العدّاد بيعدّ", c1 != c2 and c2 != base)
+    setsc(0, top="counter", counter="abc"); check("عدّاد من غير رقم مش بيرسم حاجة ويطلع تحذير", frame(2.5) == base and any("عدّاده" in x for x in pg.locator("#qc li").all_inner_texts()))
+    setsc(0, top="")
+    # ملفات منك
+    pg.click("[data-tab=style]"); pg.set_input_files("#media", [PHOTO, CLIP])
+    pg.wait_for_function("document.getElementById('mediaInfo').textContent.includes('2 ملف')", timeout=10000)
+    ids = pg.evaluate("Object.keys(Engine.media).map(k=>[k,Engine.media[k].type])")
+    img = [k for k, t in ids if t == "image"][0]; vid = [k for k, t in ids if t == "video"][0]
+    check("رفع صورة وفيديو", len(ids) == 2)
+    setsc(0, media=img); fi = frame(2.5); check("الصورة بتظهر في المشهد", fi != base)
+    px = pg.evaluate("(()=>{const c=document.getElementById('cv').getContext('2d');return Array.from(c.getImageData(540,120,1,1).data)})()")
+    check("لون الصورة ظاهر فعلًا (أزرق السما)", px[2] > px[0] + 40, px)
+    setsc(0, media=vid); v1 = frame(1.0); v2 = frame(3.0)
+    check("الفيديو بيتحرك بين لحظتين", v1 != v2)
+    setsc(0, media="ملف-مش-موجود"); check("ملف مفقود: تحذير مش خطأ", any("مش موجود" in x for x in pg.locator("#qc li").all_inner_texts()) and not pg.is_disabled("#rec"))
+    setsc(0, media=vid, top="char:walk", backdrop="night")
+    pg.click("[data-tab=scenes]")
 
     # حفظ تلقائي
     saved = pg.evaluate("JSON.parse(localStorage.getItem('hr_studio_v1')).scenes.length")
@@ -119,7 +158,8 @@ check("فيه مسار صوت", bool(au))
 # مدة الفيديو الفعلية بالعد من الفريمات الأخيرة
 dur = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", vid], capture_output=True, text=True).stdout.split()
 if dur:
-    last = max(float(x) for x in dur if x.replace('.', '', 1).isdigit())
+    vals = [x.split(',')[0] for x in dur]
+    last = max(float(x) for x in vals if x.replace('.', '', 1).isdigit())
     check("طول الفيديو قريب من المتوقع", abs(last - (T2 + 0.4)) < 1.5, f"{last:.1f} ث مقابل {T2+0.4:.1f}")
 
 print("\nالمخرجات في:", OUT)

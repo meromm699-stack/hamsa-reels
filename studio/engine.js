@@ -30,7 +30,8 @@
 
   function newScene(text, i) {
     var anims = Object.keys(ANIMS), decos = ['bar', 'ring', 'dots', 'bar'];
-    return { id: uid(), text: text, dur: autoDur(text), anim: anims[(i || 0) % anims.length], deco: decos[(i || 0) % decos.length], zoom: true };
+    var bds = ['night', 'clouds', 'lanterns', 'waves', 'garden'];
+    return { id: uid(), text: text, dur: autoDur(text), anim: anims[(i || 0) % anims.length], deco: decos[(i || 0) % decos.length], zoom: true, backdrop: bds[(i || 0) % bds.length], top: '', counter: '', media: '' };
   }
   function newProject() { return { v: 1, name: 'ريل جديد', palette: 'هادئ', brand: '', scenes: [] }; }
 
@@ -135,9 +136,20 @@
   function drawScene(ctx, sc, lt, dur, pal) {
     var L = layout(ctx, sc.text), n = L.lines.length, blockH = n * L.lineH, y0 = (H - blockH) / 2 - 30;
     var fade = Math.min(ease.out(lt / 0.35), clamp((dur - lt) / 0.35));
+    var A = root.Art, top = sc.top || '', hasTop = !!top && !(top === 'counter' && A.parseNum(sc.counter) === null);
+    if (hasTop) y0 += 190;
+    var mi = sc.media && E.media[sc.media];
     ctx.save();
+    if (mi) A.media(ctx, mi, lt, dur, pal, fade);
+    if (sc.backdrop && sc.backdrop !== 'none') A.backdrop(ctx, sc, lt, dur, pal, fade);
+    if (hasTop) {
+      var ay = Math.max(380, y0 - 210), kind = top.split(':')[0], arg = top.split(':')[1];
+      if (kind === 'icon') A.icon(ctx, arg, W / 2, ay, 240, pal, lt, fade);
+      else if (kind === 'char') A.character(ctx, arg, W / 2, ay, 420, pal, lt, fade);
+      else if (kind === 'counter') A.counter(ctx, sc.counter, W / 2, ay, 330, pal, lt, fade, FONT);
+    }
     if (sc.zoom) { var z = 1 + 0.06 * (lt / dur); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); }
-    deco(ctx, sc, lt, dur, fade, pal, y0);
+    if (!hasTop) deco(ctx, sc, lt, dur, fade, pal, y0);
     ctx.font = '700 ' + L.size + 'px ' + FONT; ctx.direction = 'rtl'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     if (sc.anim === 'wipe') {
       var wp = ease.inout((lt - 0.2) / 0.95);
@@ -174,6 +186,7 @@
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
     ctx.drawImage(bgFor(p.palette), 0, 0); blobs(ctx, pal, t);
     var at = sceneAt(p, Math.min(t, Math.max(0, T - 1e-6)));
+    if (root.Art) root.Art.syncVideos(E.media, at && at.s.media, at ? at.lt : 0);
     if (at && t < T + 1e-9) drawScene(ctx, at.s, at.lt, at.s.dur, pal);
     // شريط التقدّم (يمين لشمال)
     var pr = T > 0 ? clamp(t / T) : 0;
@@ -194,6 +207,8 @@
       var n = i + 1;
       if (!s.text || !s.text.trim()) out.push({ level: 'error', msg: 'المشهد ' + n + ' فاضي.' });
       if (!(s.dur >= 1 && s.dur <= 30)) out.push({ level: 'error', msg: 'مدة المشهد ' + n + ' لازم تبقى بين ١ و٣٠ ثانية.' });
+      if (s.media && !E.media[s.media]) out.push({ level: 'warn', msg: 'المشهد ' + n + ' صورته/فيديوه مش موجود دلوقتي (الملفات مبتتحفظش مع المشروع). ارفعيها تاني من «الشكل والصوت».' });
+      if (s.top === 'counter' && root.Art && root.Art.parseNum(s.counter) === null) out.push({ level: 'warn', msg: 'المشهد ' + n + ' عدّاده من غير رقم صحيح، فمش هيظهر.' });
       if (!ANIMS[s.anim]) out.push({ level: 'error', msg: 'المشهد ' + n + ' حركته مش معروفة.' });
       if (wordCount(s.text) > 22) out.push({ level: 'warn', msg: 'المشهد ' + n + ' فيه كلام كتير، الأفضل تقسميه.' });
     });
@@ -206,5 +221,7 @@
     return out;
   }
 
-  root.Engine = { W: W, H: H, PALETTES: PALETTES, ANIMS: ANIMS, DECOS: DECOS, FONT: FONT, draw: draw, total: total, sceneAt: sceneAt, splitScript: splitScript, newScene: newScene, newProject: newProject, autoDur: autoDur, wordCount: wordCount, qc: qc, clearCache: clearCache, uid: uid };
+  var E = {};
+  root.Engine = E; E.media = {};
+  Object.assign(E, { W: W, H: H, PALETTES: PALETTES, ANIMS: ANIMS, DECOS: DECOS, FONT: FONT, draw: draw, total: total, sceneAt: sceneAt, splitScript: splitScript, newScene: newScene, newProject: newProject, autoDur: autoDur, wordCount: wordCount, qc: qc, clearCache: clearCache, uid: uid });
 })(typeof window !== 'undefined' ? window : globalThis);
