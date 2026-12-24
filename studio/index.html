@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>استديو الريلز — موشن جرافيك</title>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header class="top">
+  <input id="pname" class="pname" aria-label="اسم المشروع" maxlength="60">
+  <button id="undo" class="ic" title="تراجع" aria-label="تراجع">↶</button>
+  <button id="redo" class="ic" title="إعادة" aria-label="إعادة">↷</button>
+  <span id="saved" class="saved" aria-live="polite"></span>
+</header>
+
+<section class="stage">
+  <canvas id="cv" width="1080" height="1920" aria-label="معاينة الريل"></canvas>
+</section>
+
+<div class="transport">
+  <button id="play" class="play" aria-label="تشغيل">▶</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="الوقت">
+  <span id="tm" class="tm">0:00 / 0:00</span>
+</div>
+<div id="tl" class="timeline" aria-label="خط الزمن"></div>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="script" aria-selected="true">١ السكربت</button>
+  <button role="tab" data-tab="scenes" aria-selected="false">٢ المشاهد</button>
+  <button role="tab" data-tab="style" aria-selected="false">٣ الشكل والصوت</button>
+  <button role="tab" data-tab="export" aria-selected="false">٤ التصدير</button>
+</nav>
+
+<main>
+  <section id="p-script" class="panel">
+    <label for="script">اكتبي الكلام اللي عاوزاه في الريل (سطر لكل فكرة أو جمل متتابعة)</label>
+    <textarea id="script" rows="7" placeholder="مثال:&#10;الهدوء مش غياب الضجيج.&#10;هو سلام جواك وسط الزحمة.&#10;خدي نفس عميق وكملي."></textarea>
+    <button id="gen" class="primary">اعمل المشاهد</button>
+    <p class="hint">التقسيم بيتم حسب الأسطر والجمل بقاعدة ثابتة، مش بذكاء اصطناعي. بعدها تعدّلي كل مشهد بإيدك. لو في آية أو حديث اكتبيه من مصدره الأصلي.</p>
+  </section>
+
+  <section id="p-scenes" class="panel" hidden>
+    <div id="scenes"></div>
+    <button id="addScene" class="primary">+ مشهد جديد</button>
+  </section>
+
+  <section id="p-style" class="panel" hidden>
+    <label for="palette">الألوان</label>
+    <select id="palette"></select>
+    <label for="brand">اسم صغير يظهر تحت (اختياري)</label>
+    <input id="brand" maxlength="40">
+    <label for="audio">الصوت (ملف من عندك: mp3 أو m4a أو wav)</label>
+    <input id="audio" type="file" accept="audio/*">
+    <p id="audioInfo" class="hint">مفيش صوت.</p>
+    <button id="fit">ظبّطي المشاهد على طول الصوت</button>
+    <h3>نسخ محفوظة</h3>
+    <button id="saveVer">احفظي نسخة دلوقتي</button>
+    <ul id="versions" class="vers"></ul>
+  </section>
+
+  <section id="p-export" class="panel" hidden>
+    <h3>فحص قبل التصدير</h3>
+    <ul id="qc" class="qc"></ul>
+    <button id="rec" class="primary">سجّلي الفيديو</button>
+    <p class="hint">التسجيل بيحصل في الوقت الحقيقي بطول الريل. سيبي الشاشة شغّالة والصفحة قدامك لحد ما يخلص.</p>
+    <div id="recStatus" class="hint" aria-live="polite"></div>
+    <div id="result"></div>
+  </section>
+</main>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
